@@ -49,3 +49,6 @@ sudo make uninstall
 * Full English guide: [howtomake.en](howtomake.en)
 * Готовый пресет конфигурации: [catingiran.conf](catingiran.conf)
 * Лицензия (BSD-3-Clause): [LICENSE](LICENSE)
+
+## Автор / Author
+* **[@netanyahy](https://github.com/netanyahy)** — автор идеи, создатель и мейнтейнер проекта
