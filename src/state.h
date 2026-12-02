@@ -64,7 +64,8 @@ typedef enum {
     SYN_JAVA,
     SYN_JS,
     SYN_SHELL,
-    SYN_CONF
+    SYN_CONF,
+    SYN_LUA
 } SyntaxLang;
 
 typedef enum {
@@ -288,7 +289,7 @@ typedef enum {
 typedef struct {
     int active;
     int initialized;
-    int lang_id; /* SYN_C, SYN_PYTHON, SYN_JAVA */
+    int lang_id; /* SYN_C, SYN_PYTHON, SYN_JAVA, SYN_LUA */
     char name[32];
     pid_t pid;
     int fd_in;  /* write to server */
@@ -405,6 +406,7 @@ void config_load(Config *cfg);
 int theme_apply(const char *name, Theme *out);
 const char *theme_list_names(void);
 void config_get_user_path(char *buf, size_t sz);
+int config_is_builtin_pack(const char *val);
 int config_set_key(const char *key, const char *val);
 
 /* buffer.c */

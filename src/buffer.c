@@ -428,6 +428,39 @@ void buf_insert_bytes(Buffer *b, const char *s, int len) {
     lsp_on_buf_change(buf_find_idx(b));
 }
 
+static int lua_ends_with_kw(const char *s, int len, const char *kw) {
+    int kl = (int)strlen(kw);
+    if (len < kl) return 0;
+    if (strncmp(s + len - kl, kw, (size_t)kl) != 0) return 0;
+    if (len > kl) {
+        unsigned char prev = (unsigned char)s[len - kl - 1];
+        if (isalnum(prev) || prev == '_') return 0;
+    }
+    return 1;
+}
+
+static int lua_line_opens_block(const char *s, int cx) {
+    int tend = cx;
+    while (tend > 0 && (s[tend - 1] == ' ' || s[tend - 1] == '\t')) tend--;
+    if (tend <= 0) return 0;
+    if (s[tend - 1] == '{') return 1;
+    if (lua_ends_with_kw(s, tend, "then") || lua_ends_with_kw(s, tend, "do") ||
+        lua_ends_with_kw(s, tend, "else") || lua_ends_with_kw(s, tend, "repeat")) {
+        return 1;
+    }
+    if (s[tend - 1] == ')') {
+        for (int i = 0; i + 8 <= tend; i++) {
+            if (strncmp(s + i, "function", 8) == 0) {
+                int left_ok = (i == 0 || !(isalnum((unsigned char)s[i - 1]) || s[i - 1] == '_'));
+                unsigned char next = (unsigned char)s[i + 8];
+                int right_ok = (!isalnum(next) && next != '_');
+                if (left_ok && right_ok) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 void buf_insert_newline(Buffer *b) {
     if (b->cy < 0 || b->cy >= b->num_lines) return;
     Line *ln = &b->lines[b->cy];
@@ -441,6 +474,16 @@ void buf_insert_newline(Buffer *b) {
                (ln->chars[ind_len] == ' ' || ln->chars[ind_len] == '\t')) {
             indent[ind_len] = ln->chars[ind_len];
             ind_len++;
+        }
+        if (b->syntax_id == SYN_LUA && lua_line_opens_block(ln->chars, b->cx)) {
+            if (E.cfg.expand_tab) {
+                int ts = E.cfg.tab_size > 0 ? E.cfg.tab_size : 4;
+                for (int k = 0; k < ts && ind_len < (int)sizeof(indent) - 1; k++) {
+                    indent[ind_len++] = ' ';
+                }
+            } else if (ind_len < (int)sizeof(indent) - 1) {
+                indent[ind_len++] = '\t';
+            }
         }
     }
     indent[ind_len] = '\0';

@@ -63,6 +63,45 @@ static const AcEntry JAVA_ENTRIES[] = {
     {NULL, NULL}
 };
 
+static const AcEntry LUA_ENTRIES[] = {
+    {"local ", "kw"}, {"local function ", "kw"}, {"function ", "kw"},
+    {"elseif ", "kw"}, {"return ", "kw"}, {"repeat", "kw"}, {"until ", "kw"},
+    {"for k, v in pairs() do", "snip"}, {"for i, v in ipairs() do", "snip"},
+    {"for i = 1, n do", "snip"},
+    {"print()", "fn"}, {"require()", "fn"}, {"pairs()", "fn"},
+    {"ipairs()", "fn"}, {"next()", "fn"}, {"type()", "fn"},
+    {"tonumber()", "fn"}, {"tostring()", "fn"}, {"select()", "fn"},
+    {"unpack()", "fn"}, {"pcall()", "fn"}, {"xpcall()", "fn"},
+    {"error()", "fn"}, {"assert()", "fn"}, {"setmetatable()", "fn"},
+    {"getmetatable()", "fn"}, {"rawget()", "fn"}, {"rawset()", "fn"},
+    {"rawequal()", "fn"}, {"rawlen()", "fn"}, {"collectgarbage()", "fn"},
+    {"load()", "fn"}, {"dofile()", "fn"}, {"loadfile()", "fn"},
+    {"table.insert()", "fn"}, {"table.remove()", "fn"},
+    {"table.concat()", "fn"}, {"table.sort()", "fn"},
+    {"table.unpack()", "fn"}, {"table.pack()", "fn"},
+    {"string.format()", "fn"}, {"string.sub()", "fn"},
+    {"string.find()", "fn"}, {"string.match()", "fn"},
+    {"string.gmatch()", "fn"}, {"string.gsub()", "fn"},
+    {"string.len()", "fn"}, {"string.lower()", "fn"},
+    {"string.upper()", "fn"}, {"string.rep()", "fn"},
+    {"string.byte()", "fn"}, {"string.char()", "fn"},
+    {"math.floor()", "fn"}, {"math.ceil()", "fn"}, {"math.abs()", "fn"},
+    {"math.min()", "fn"}, {"math.max()", "fn"}, {"math.sqrt()", "fn"},
+    {"math.random()", "fn"}, {"math.randomseed()", "fn"},
+    {"math.huge", "const"}, {"math.pi", "const"},
+    {"io.open()", "fn"}, {"io.read()", "fn"}, {"io.write()", "fn"},
+    {"io.popen()", "fn"}, {"io.lines()", "fn"}, {"io.close()", "fn"},
+    {"os.getenv()", "fn"}, {"os.execute()", "fn"}, {"os.time()", "fn"},
+    {"os.date()", "fn"}, {"os.clock()", "fn"}, {"os.exit()", "fn"},
+    {"coroutine.create()", "fn"}, {"coroutine.resume()", "fn"},
+    {"coroutine.yield()", "fn"}, {"coroutine.status()", "fn"},
+    {"coroutine.wrap()", "fn"}, {"debug.traceback()", "fn"},
+    {"package.path", "var"}, {"package.cpath", "var"},
+    {"true", "const"}, {"false", "const"}, {"nil", "const"},
+    {"self", "var"}, {"_G", "var"}, {"_VERSION", "const"},
+    {NULL, NULL}
+};
+
 static int is_ident(unsigned char c) {
     return isalnum(c) || c == '_' || c == '#' || c == '@';
 }
@@ -87,6 +126,20 @@ static void ac_add_item(const char *word, const char *kind, const char *prefix, 
     snprintf(E.ac_items[E.ac_count], sizeof(E.ac_items[0]), "%s", word);
     snprintf(E.ac_kinds[E.ac_count], sizeof(E.ac_kinds[0]), "%s", kind);
     E.ac_count++;
+}
+
+static void ac_match_entry(const char *word, const char *kind,
+                               const char *prefix, int plen,
+                               const char *dprefix, int dplen, int dot_off) {
+    if (dplen > 0 && ci_starts_with(word, dprefix, dplen)) {
+        if ((int)strlen(word) > dot_off) {
+            ac_add_item(word + dot_off, kind, prefix, plen);
+            return;
+        }
+    }
+    if (plen > 0) {
+        ac_add_item(word, kind, prefix, plen);
+    }
 }
 
 void ac_dismiss(void) {
@@ -115,12 +168,16 @@ void ac_refresh(Buffer *b, int force) {
     }
 
     int plen = end - start;
+    int has_dot_ctx = (start >= 2 &&
+                       (ln->chars[start - 1] == '.' || ln->chars[start - 1] == ':') &&
+                       is_ident((unsigned char)ln->chars[start - 2]));
+
     int min_ch = E.cfg.autocomplete_min_chars > 0 ? E.cfg.autocomplete_min_chars : 2;
     if (!force && plen < min_ch) {
         ac_dismiss();
         return;
     }
-    if (force && plen == 0 && E.lsp_ac_count == 0) {
+    if (force && plen == 0 && !has_dot_ctx && E.lsp_ac_count == 0) {
         ac_dismiss();
         return;
     }
@@ -132,6 +189,25 @@ void ac_refresh(Buffer *b, int force) {
     char prefix[64];
     if (plen > 0) memcpy(prefix, ln->chars + start, (size_t)plen);
     prefix[plen] = '\0';
+
+    char dprefix[96];
+    int dplen = 0;
+    int dot_off = 0;
+    dprefix[0] = '\0';
+    if (has_dot_ctx) {
+        int dstart = start - 1;
+        while (dstart > 0 && (is_ident((unsigned char)ln->chars[dstart - 1]) ||
+                              ln->chars[dstart - 1] == '.' || ln->chars[dstart - 1] == ':')) {
+            dstart--;
+        }
+        int cand_len = end - dstart;
+        if (cand_len > 0 && cand_len < (int)sizeof(dprefix)) {
+            memcpy(dprefix, ln->chars + dstart, (size_t)cand_len);
+            dprefix[cand_len] = '\0';
+            dplen = cand_len;
+            dot_off = start - dstart;
+        }
+    }
 
     E.ac_count = 0;
     E.ac_sel = 0;
@@ -147,31 +223,34 @@ void ac_refresh(Buffer *b, int force) {
     int syn = b->syntax_id;
     if (syn == SYN_PYTHON) {
         for (int i = 0; PY_ENTRIES[i].word; i++)
-            ac_add_item(PY_ENTRIES[i].word, PY_ENTRIES[i].kind, prefix, plen);
+            ac_match_entry(PY_ENTRIES[i].word, PY_ENTRIES[i].kind, prefix, plen, dprefix, dplen, dot_off);
     } else if (syn == SYN_C) {
         for (int i = 0; C_ENTRIES[i].word; i++)
-            ac_add_item(C_ENTRIES[i].word, C_ENTRIES[i].kind, prefix, plen);
+            ac_match_entry(C_ENTRIES[i].word, C_ENTRIES[i].kind, prefix, plen, dprefix, dplen, dot_off);
     } else if (syn == SYN_JAVA) {
         for (int i = 0; JAVA_ENTRIES[i].word; i++)
-            ac_add_item(JAVA_ENTRIES[i].word, JAVA_ENTRIES[i].kind, prefix, plen);
+            ac_match_entry(JAVA_ENTRIES[i].word, JAVA_ENTRIES[i].kind, prefix, plen, dprefix, dplen, dot_off);
+    } else if (syn == SYN_LUA) {
+        for (int i = 0; LUA_ENTRIES[i].word; i++)
+            ac_match_entry(LUA_ENTRIES[i].word, LUA_ENTRIES[i].kind, prefix, plen, dprefix, dplen, dot_off);
     } else if (syn == SYN_NONE) {
         /* Helpful defaults even before filetype is detected */
         for (int i = 0; PY_ENTRIES[i].word; i++)
-            ac_add_item(PY_ENTRIES[i].word, PY_ENTRIES[i].kind, prefix, plen);
+            ac_match_entry(PY_ENTRIES[i].word, PY_ENTRIES[i].kind, prefix, plen, dprefix, dplen, dot_off);
         for (int i = 0; C_ENTRIES[i].word; i++)
-            ac_add_item(C_ENTRIES[i].word, C_ENTRIES[i].kind, prefix, plen);
+            ac_match_entry(C_ENTRIES[i].word, C_ENTRIES[i].kind, prefix, plen, dprefix, dplen, dot_off);
     }
 
     /* Words loaded from installed plugins */
     for (int i = 0; i < E.num_plugin_words; i++) {
         if (E.plugin_words[i].lang_id == 0 || E.plugin_words[i].lang_id == syn) {
-            ac_add_item(E.plugin_words[i].word, E.plugin_words[i].kind, prefix, plen);
+            ac_match_entry(E.plugin_words[i].word, E.plugin_words[i].kind, prefix, plen, dprefix, dplen, dot_off);
         }
     }
 
     /* Identifiers from current buffer */
     int max_scan = b->num_lines < 400 ? b->num_lines : 400;
-    for (int r = 0; r < max_scan && E.ac_count < MAX_AC_ITEMS; r++) {
+    for (int r = 0; r < max_scan && E.ac_count < MAX_AC_ITEMS && plen > 0; r++) {
         Line *sl = &b->lines[r];
         int i = 0;
         while (i < sl->size && E.ac_count < MAX_AC_ITEMS) {

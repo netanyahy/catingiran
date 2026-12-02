@@ -103,7 +103,9 @@ static void write_builtin_pack(const char *name, const char *dst) {
                     "ConcurrentHashMap<>\nLinkedList<>\nTreeMap<>\n"
                     "equals()\nhashCode()\ntoString()\n");
         }
-    } else if (strcmp(name, "web") == 0) {
+    } else if (strcmp(name, "web") == 0 || strcmp(name, "js") == 0 ||
+               strcmp(name, "javascript") == 0 || strcmp(name, "ts") == 0 ||
+               strcmp(name, "typescript") == 0) {
         if (fc) {
             fprintf(fc,
                     "# Web JS/TS Pack for catingiran\n"
@@ -116,6 +118,30 @@ static void write_builtin_pack(const char *name, const char *dst) {
                     "console.log()\nfetch()\nPromise\nasync \nawait \n"
                     "JSON.stringify()\nJSON.parse()\ndocument.querySelector()\n"
                     "addEventListener()\nsetTimeout()\n");
+        }
+    } else if (strcmp(name, "lua") == 0 || strcmp(name, "luajit") == 0) {
+        if (fc) {
+            fprintf(fc,
+                    "# Lua / LuaJIT IDE Pack for catingiran\n"
+                    "lang = lua\n"
+                    "command.luaver = (luajit -v || lua -v) 2>&1\n"
+                    "command.luacheck = if command -v luacheck >/dev/null 2>&1; then luacheck *.lua; "
+                    "elif command -v luac >/dev/null 2>&1; then luac -p *.lua && echo 'Lua syntax OK'; "
+                    "else for f in *.lua; do luajit -b \"$f\" /dev/null || exit 1; done && echo 'LuaJIT syntax OK'; fi\n"
+                    "command.luafmt = stylua *.lua\n");
+        }
+        if (fw) {
+            fprintf(fw,
+                    "coroutine.create()\ncoroutine.resume()\ncoroutine.yield()\n"
+                    "coroutine.status()\ncoroutine.wrap()\ndebug.traceback()\n"
+                    "ffi.cdef\nffi.load()\nffi.new()\nbit.band()\nbit.bor()\n"
+                    "io.open()\nio.popen()\nio.lines()\nio.read()\nio.write()\n"
+                    "os.execute()\nos.getenv()\nos.clock()\nos.date()\nos.time()\n"
+                    "package.path\npackage.cpath\npackage.loaded\n"
+                    "setmetatable()\ngetmetatable()\nrawget()\nrawset()\n"
+                    "string.format()\nstring.gmatch()\nstring.gsub()\n"
+                    "string.match()\nstring.find()\nstring.sub()\n"
+                    "table.insert()\ntable.remove()\ntable.concat()\ntable.sort()\n");
         }
     } else if (strcmp(name, "git-extras") == 0) {
         if (fc) {
@@ -273,6 +299,12 @@ void plugins_install(void) {
             tools_append_output(msg);
             ps->installed = 1;
             installed_cnt++;
+        } else if (strncmp(ps->url, "local://", 8) == 0) {
+            char msg[256];
+            snprintf(msg, sizeof(msg),
+                     "[SKIP] '%s' is not a built-in pack or git URL (use :PlugCreate %s or :PlugList)",
+                     ps->name, ps->name);
+            tools_append_output(msg);
         } else {
             char msg[256];
             snprintf(msg, sizeof(msg), "[..] Cloning %s from %s", ps->name, ps->url);
@@ -309,6 +341,10 @@ void plugins_update(void) {
             snprintf(msg, sizeof(msg), "[UPDATED] Built-in pack '%s'", ps->name);
             tools_append_output(msg);
             updated++;
+        } else if (strncmp(ps->url, "local://", 8) == 0) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "[LOCAL] %s (managed manually)", ps->name);
+            tools_append_output(msg);
         } else {
             char msg[256];
             snprintf(msg, sizeof(msg), "[..] Updating %s", ps->name);
@@ -386,6 +422,7 @@ void plugins_status(void) {
         ab_append_str(&out, "  :PlugAdd python       (Python stdlib + :pycheck/:pytest)\n");
         ab_append_str(&out, "  :PlugAdd c            (C/C++ stdlib + :cbuild/:crun)\n");
         ab_append_str(&out, "  :PlugAdd java         (Java classes + :jbuild/:jclean)\n");
+        ab_append_str(&out, "  :PlugAdd lua          (Lua/LuaJIT stdlib + :luaver/:luacheck/:luafmt)\n");
         ab_append_str(&out, "  :PlugAdd user/repo    (Any GitHub plugin)\n");
         ab_append_str(&out, "  :PlugCreate myplug    (Create your own custom plugin)\n");
         ab_append_str(&out, "  :PlugList             (Full catalog)\n");
@@ -424,6 +461,7 @@ void plugins_list_catalog(void) {
         "  python      Python stdlib/async autocomplete + :pycheck, :pytest, :pyvenv\n"
         "  c           C/C++ POSIX stdlib autocomplete + :cbuild, :ccheck, :crun\n"
         "  java        Java stdlib autocomplete + :jbuild, :jclean, :jver\n"
+        "  lua         Lua/LuaJIT stdlib autocomplete + :luaver, :luacheck, :luafmt\n"
         "  web         JS/TS autocomplete + :nver, :npmtest\n"
         "  git-extras  Extra git commands (:glog, :gbranch, :gpush, :gpull)\n"
         "\n"
@@ -438,7 +476,25 @@ void plugins_list_catalog(void) {
 
 void plugins_add(const char *spec) {
     if (!spec || !spec[0]) {
-        editor_set_status("Usage: :PlugAdd <c|python|java|web|git-extras|user/repo>");
+        editor_set_status("Usage: :PlugAdd <c|python|java|lua|web|git-extras|user/repo>");
+        return;
+    }
+
+    int is_builtin = config_is_builtin_pack(spec);
+    int is_git_url =
+        strncmp(spec, "http://", 7) == 0 || strncmp(spec, "https://", 8) == 0 ||
+        strncmp(spec, "git@", 4) == 0 || strchr(spec, '/') != NULL;
+
+    if (!is_builtin && !is_git_url) {
+        tools_clear_output("PlugAdd");
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "Unknown plugin/pack '%s'. Built-in packs: python, c, java, lua, web (js/ts), git-extras.",
+                 spec);
+        tools_append_output(msg);
+        tools_append_output("For GitHub plugins use: :PlugAdd user/repo   |   For local plugins: :PlugCreate <name>");
+        E.output_visible = 1;
+        editor_set_status("Unknown pack '%s' (see :PlugList)", spec);
         return;
     }
 
@@ -483,7 +539,7 @@ void plugins_create(const char *name) {
         if (fc) {
             fprintf(fc,
                     "# Custom plugin '%s' for catingiran\n"
-                    "# Set lang = c | python | java | js | sh | all\n"
+                    "# Set lang = c | python | java | js | lua | sh | all\n"
                     "lang = all\n"
                     "# Register custom Ex commands:\n"
                     "command.%s = echo 'Hello from %s plugin!'\n",

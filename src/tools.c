@@ -71,6 +71,12 @@ void tools_run_current(void) {
         snprintf(cmd, sizeof(cmd), "sh '%s' 2>&1", fn);
     } else if (ends_with(fn, ".js")) {
         snprintf(cmd, sizeof(cmd), "node '%s' 2>&1", fn);
+    } else if (ends_with(fn, ".lua")) {
+        snprintf(cmd, sizeof(cmd),
+                 "if command -v lua >/dev/null 2>&1; then lua '%s' 2>&1; "
+                 "elif command -v luajit >/dev/null 2>&1; then luajit '%s' 2>&1; "
+                 "else echo 'lua or luajit not found in PATH' >&2; exit 127; fi",
+                 fn, fn);
     } else if (ends_with(fn, "Makefile") || ends_with(fn, "makefile")) {
         snprintf(cmd, sizeof(cmd), "make -C '%s' 2>&1", E.root_dir);
     } else {
@@ -368,7 +374,7 @@ typedef struct {
     int total_files;
     long total_lines;
     long total_bytes;
-    int c_files, py_files, java_files, sh_files, other_files;
+    int c_files, py_files, java_files, lua_files, sh_files, other_files;
     int todos;
 } ProjectStats;
 
@@ -398,6 +404,8 @@ static void stats_walk(const char *dir, ProjectStats *st_out) {
             st_out->py_files++;
         else if (ends_with(ent->d_name, ".java"))
             st_out->java_files++;
+        else if (ends_with(ent->d_name, ".lua"))
+            st_out->lua_files++;
         else if (ends_with(ent->d_name, ".sh") || strcmp(ent->d_name, "Makefile") == 0)
             st_out->sh_files++;
         else
@@ -437,6 +445,7 @@ void tools_project_stats(void) {
     ab_append_fmt(&out, "  C / C++      : %d files\n", ps.c_files);
     ab_append_fmt(&out, "  Python       : %d files\n", ps.py_files);
     ab_append_fmt(&out, "  Java         : %d files\n", ps.java_files);
+    ab_append_fmt(&out, "  Lua          : %d files\n", ps.lua_files);
     ab_append_fmt(&out, "  Shell / Make : %d files\n", ps.sh_files);
     ab_append_fmt(&out, "  Other / Docs : %d files\n", ps.other_files);
 
@@ -447,9 +456,10 @@ void tools_project_stats(void) {
 void tools_toggle_comment(Buffer *b, int start_row, int end_row) {
     if (!b || start_row < 0 || end_row >= b->num_lines) return;
     const char *cmt = "# ";
-    /* syntax_id 1=C, 3=Java, 4=JS */
-    if (b->syntax_id == 1 || b->syntax_id == 3 || b->syntax_id == 4) {
+    if (b->syntax_id == SYN_C || b->syntax_id == SYN_JAVA || b->syntax_id == SYN_JS) {
         cmt = "// ";
+    } else if (b->syntax_id == SYN_LUA) {
+        cmt = "-- ";
     }
     int clen = (int)strlen(cmt);
 
@@ -544,8 +554,9 @@ void tools_lint_buffer(Buffer *b) {
     int is_py = ends_with(b->filename, ".py");
     int is_c = ends_with(b->filename, ".c");
     int is_java = ends_with(b->filename, ".java");
+    int is_lua = ends_with(b->filename, ".lua") || b->syntax_id == SYN_LUA;
 
-    if (!is_py && !is_c && !is_java) return;
+    if (!is_py && !is_c && !is_java && !is_lua) return;
 
     if (is_py) {
         snprintf(cmd, sizeof(cmd),
@@ -556,6 +567,12 @@ void tools_lint_buffer(Buffer *b) {
     } else if (is_java) {
         snprintf(cmd, sizeof(cmd),
                  "mkdir -p /tmp/cti_jlint && javac -d /tmp/cti_jlint '%s' 2>&1", b->filename);
+    } else if (is_lua) {
+        snprintf(cmd, sizeof(cmd),
+                 "if command -v luacheck >/dev/null 2>&1; then luacheck --no-color --formatter plain '%s' 2>&1; "
+                 "elif command -v luac >/dev/null 2>&1; then luac -p '%s' 2>&1; "
+                 "elif command -v luajit >/dev/null 2>&1; then luajit -b '%s' /dev/null 2>&1; fi",
+                 b->filename, b->filename, b->filename);
     }
 
     FILE *fp = popen(cmd, "r");
@@ -599,8 +616,36 @@ void tools_lint_buffer(Buffer *b) {
                     if (m) msg = m;
                 }
             }
+        } else if (is_lua) {
+            /* Match "file.lua:line: msg" (luac/luajit) or "file.lua:line:col: (W...) msg" (luacheck) */
+            char *p = strstr(line, b->filename);
+            if (p) {
+                p += strlen(b->filename);
+            } else {
+                p = strstr(line, ".lua:");
+                if (p) p += 4;
+            }
+            if (p && *p == ':') {
+                int lno = atoi(p + 1);
+                if (lno > 0) {
+                    row = lno - 1;
+                    level = strstr(line, "(W") ? 1 : 2;
+                    char *c1 = strchr(p + 1, ':');
+                    if (c1) {
+                        char *m = c1 + 1;
+                        /* Skip optional column number in luacheck output */
+                        if (isdigit((unsigned char)*m)) {
+                            char *c2 = strchr(m, ':');
+                            if (c2) m = c2 + 1;
+                        }
+                        while (*m == ' ') m++;
+                        if (*m) msg = m;
+                    }
+                }
+            }
         }
 
+        if (row >= b->num_lines && b->num_lines > 0) row = b->num_lines - 1;
         if (row >= 0 && row < b->num_lines) {
             b->lines[row].diag_level = level;
             snprintf(b->lines[row].diag_msg, sizeof(b->lines[row].diag_msg), "%s", msg);
@@ -649,6 +694,11 @@ void tools_format_buffer(Buffer *b) {
         snprintf(cmd, sizeof(cmd),
                  "if command -v clang-format >/dev/null 2>&1; then clang-format -i '%s'; else exit 2; fi",
                  b->filename);
+    } else if (ends_with(b->filename, ".lua") || b->syntax_id == SYN_LUA) {
+        snprintf(cmd, sizeof(cmd),
+                 "if command -v stylua >/dev/null 2>&1; then stylua '%s'; "
+                 "elif command -v lua-format >/dev/null 2>&1; then lua-format -i '%s'; else exit 2; fi",
+                 b->filename, b->filename);
     } else {
         editor_set_status("No formatter for %s", b->filename);
         return;

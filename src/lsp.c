@@ -34,6 +34,7 @@ static const char *lsp_lang_str(int syn) {
         case SYN_C:      return "c";
         case SYN_PYTHON: return "python";
         case SYN_JAVA:   return "java";
+        case SYN_LUA:    return "lua";
         default:         return "plaintext";
     }
 }
@@ -78,7 +79,7 @@ static int bin_in_path(const char *name) {
 
 static LspServer *find_or_start_server(int syn) {
     if (!E.cfg.lsp_enabled) return NULL;
-    if (syn != SYN_C && syn != SYN_PYTHON && syn != SYN_JAVA) return NULL;
+    if (syn != SYN_C && syn != SYN_PYTHON && syn != SYN_JAVA && syn != SYN_LUA) return NULL;
 
     for (int i = 0; i < MAX_LSP_SERVERS; i++) {
         if (E.lsp[i].active && E.lsp[i].lang_id == syn) {
@@ -99,6 +100,7 @@ static LspServer *find_or_start_server(int syn) {
     const char *argv_py1[] = {"pyright-langserver", "--stdio", NULL};
     const char *argv_py2[] = {"pylsp", NULL};
     const char *argv_java[] = {"jdtls", NULL};
+    const char *argv_lua[] = {"lua-language-server", NULL};
     const char *const *cmd_argv = NULL;
     const char *srv_name = NULL;
 
@@ -120,6 +122,10 @@ static LspServer *find_or_start_server(int syn) {
         if (!bin_in_path("jdtls")) return NULL;
         cmd_argv = argv_java;
         srv_name = "jdtls";
+    } else if (syn == SYN_LUA) {
+        if (!bin_in_path("lua-language-server")) return NULL;
+        cmd_argv = argv_lua;
+        srv_name = "lua-language-server";
     }
     if (!cmd_argv) return NULL;
 
@@ -664,7 +670,7 @@ void lsp_status_report(void) {
         count++;
     }
     if (count == 0) {
-        ab_append_str(&out, "No active LSP servers yet (open a .c, .py, or .java file).\n\n");
+        ab_append_str(&out, "No active LSP servers yet (open a .c, .py, .java, or .lua file).\n\n");
     }
     ab_append_str(&out, "\nLSP Shortcuts:\n");
     ab_append_str(&out, "  gd          Go to definition\n");

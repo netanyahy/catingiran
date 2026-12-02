@@ -9,7 +9,9 @@ enum {
     ML_NONE = 0,
     ML_BLOCK_COMMENT = 1,
     ML_TRIPLE_DQUOTE = 2,
-    ML_TRIPLE_SQUOTE = 3
+    ML_TRIPLE_SQUOTE = 3,
+    ML_LUA_COMMENT_BASE = 10, /* + eq count (0..9) */
+    ML_LUA_STR_BASE = 20      /* + eq count (0..9) */
 };
 
 static const char *C_KW1[] = {
@@ -82,6 +84,23 @@ static const char *SH_KW2[] = {
     "cp", "mv", "chmod", "chown", "install", "true", "false", NULL
 };
 
+static const char *LUA_KW1[] = {
+    "and", "break", "do", "else", "elseif", "end", "for", "function",
+    "goto", "if", "in", "local", "not", "or", "repeat", "return",
+    "then", "until", "while", NULL
+};
+
+static const char *LUA_KW2[] = {
+    "nil", "true", "false", "self", "_G", "_VERSION",
+    "require", "print", "pairs", "ipairs", "next", "type",
+    "tonumber", "tostring", "select", "unpack", "pcall", "xpcall",
+    "error", "assert", "setmetatable", "getmetatable",
+    "rawget", "rawset", "rawequal", "rawlen", "collectgarbage",
+    "load", "loadstring", "dofile", "loadfile",
+    "math", "string", "table", "io", "os", "coroutine", "debug",
+    "package", "utf8", "bit", "bit32", "jit", "ffi", NULL
+};
+
 static int has_ext(const char *fn, const char *ext) {
     size_t fl = strlen(fn);
     size_t el = strlen(ext);
@@ -112,6 +131,8 @@ int syntax_detect(const char *filename) {
     if (has_ext(base, ".conf") || has_ext(base, ".ini") ||
         has_ext(base, ".cfg") || has_ext(base, ".md") || has_ext(base, ".yuck"))
         return SYN_CONF;
+    if (has_ext(base, ".lua") || has_ext(base, ".rockspec"))
+        return SYN_LUA;
     return SYN_NONE;
 }
 
@@ -123,6 +144,7 @@ int syntax_id_from_name(const char *name) {
     if (strcmp(name, "js") == 0 || strcmp(name, "ts") == 0 || strcmp(name, "javascript") == 0) return SYN_JS;
     if (strcmp(name, "sh") == 0 || strcmp(name, "bash") == 0 || strcmp(name, "shell") == 0) return SYN_SHELL;
     if (strcmp(name, "conf") == 0 || strcmp(name, "md") == 0) return SYN_CONF;
+    if (strcmp(name, "lua") == 0 || strcmp(name, "luajit") == 0) return SYN_LUA;
     return SYN_NONE;
 }
 
@@ -134,6 +156,7 @@ const char *syntax_name(int syntax_id) {
         case SYN_JS:     return "js";
         case SYN_SHELL:  return "sh";
         case SYN_CONF:   return "conf";
+        case SYN_LUA:    return "lua";
         default:         return "text";
     }
 }
@@ -144,10 +167,13 @@ int syntax_detect_from_content(Buffer *b) {
     for (int i = 0; i < check; i++) {
         const char *s = b->lines[i].chars;
         if (!s) continue;
+        if (strncmp(s, "#!/", 3) == 0 && strstr(s, "lua")) return SYN_LUA;
         if (strstr(s, "python")) return SYN_PYTHON;
         if (strncmp(s, "#!/", 3) == 0 && (strstr(s, "sh") || strstr(s, "bash"))) return SYN_SHELL;
         if (strncmp(s, "#include", 8) == 0 || strstr(s, "printf(") || strstr(s, "int main(")) return SYN_C;
         if (strstr(s, "public class ") || strstr(s, "System.out.")) return SYN_JAVA;
+        if (strncmp(s, "local ", 6) == 0 || strstr(s, "local function ") ||
+            strstr(s, "elseif ")) return SYN_LUA;
         if (strncmp(s, "def ", 4) == 0 || strncmp(s, "import ", 7) == 0 ||
             strncmp(s, "from ", 5) == 0 || strstr(s, "print(") ||
             strncmp(s, "class ", 6) == 0) return SYN_PYTHON;
@@ -176,6 +202,26 @@ static int match_kw(const char *s, int rem, const char **kws) {
             return kl;
         }
     }
+    return 0;
+}
+
+static int match_lua_open_bracket(const char *s, int rem, int *eq_out) {
+    if (rem < 2 || s[0] != '[') return 0;
+    int eq = 0;
+    while (1 + eq < rem && s[1 + eq] == '=' && eq < 9) eq++;
+    if (1 + eq < rem && s[1 + eq] == '[') {
+        *eq_out = eq;
+        return 2 + eq;
+    }
+    return 0;
+}
+
+static int match_lua_close_bracket(const char *s, int rem, int eq) {
+    if (rem < 2 + eq || s[0] != ']') return 0;
+    for (int i = 0; i < eq; i++) {
+        if (s[1 + i] != '=') return 0;
+    }
+    if (s[1 + eq] == ']') return 2 + eq;
     return 0;
 }
 
@@ -238,6 +284,11 @@ void syntax_update_line(Buffer *b, int row) {
         case SYN_CONF:
             scs = "#";
             break;
+        case SYN_LUA:
+            kw1 = LUA_KW1; kw2 = LUA_KW2;
+            scs = "--";
+            has_funcs = 1;
+            break;
     }
 
     int prev_sep = 1;
@@ -282,6 +333,51 @@ void syntax_update_line(Buffer *b, int row) {
             }
             i++;
             continue;
+        }
+
+        /* Continue multi-line Lua block comment (--[[ ... ]]) */
+        if (ml_state >= ML_LUA_COMMENT_BASE && ml_state < ML_LUA_STR_BASE) {
+            int eq = ml_state - ML_LUA_COMMENT_BASE;
+            ln->hl[i] = HL_COMMENT;
+            int clen = match_lua_close_bracket(&ln->chars[i], ln->size - i, eq);
+            if (clen > 0) {
+                memset(&ln->hl[i], HL_COMMENT, (size_t)clen);
+                i += clen;
+                ml_state = ML_NONE;
+                prev_sep = 1;
+                continue;
+            }
+            i++;
+            continue;
+        }
+
+        /* Continue multi-line Lua long bracket string ([[ ... ]]) */
+        if (ml_state >= ML_LUA_STR_BASE && ml_state < ML_LUA_STR_BASE + 10) {
+            int eq = ml_state - ML_LUA_STR_BASE;
+            ln->hl[i] = HL_STRING;
+            int clen = match_lua_close_bracket(&ln->chars[i], ln->size - i, eq);
+            if (clen > 0) {
+                memset(&ln->hl[i], HL_STRING, (size_t)clen);
+                i += clen;
+                ml_state = ML_NONE;
+                prev_sep = 1;
+                continue;
+            }
+            i++;
+            continue;
+        }
+
+        /* Start Lua multi-line block comment (--[[ or --[=[) before single-line -- */
+        if (b->syntax_id == SYN_LUA && !in_str && i + 4 <= ln->size &&
+            ln->chars[i] == '-' && ln->chars[i + 1] == '-') {
+            int eq = 0;
+            int olen = match_lua_open_bracket(&ln->chars[i + 2], ln->size - i - 2, &eq);
+            if (olen > 0) {
+                memset(&ln->hl[i], HL_COMMENT, (size_t)(2 + olen));
+                i += 2 + olen;
+                ml_state = ML_LUA_COMMENT_BASE + eq;
+                continue;
+            }
         }
 
         /* Start multi-line block comment */
@@ -331,6 +427,18 @@ void syntax_update_line(Buffer *b, int row) {
                 memset(&ln->hl[i], HL_STRING, 3);
                 i += 3;
                 ml_state = ML_TRIPLE_SQUOTE;
+                continue;
+            }
+        }
+
+        /* Lua long bracket strings ([[ ... ]] or [=[ ... ]=]) */
+        if (b->syntax_id == SYN_LUA && !in_str && c == '[') {
+            int eq = 0;
+            int olen = match_lua_open_bracket(&ln->chars[i], ln->size - i, &eq);
+            if (olen > 0) {
+                memset(&ln->hl[i], HL_STRING, (size_t)olen);
+                i += olen;
+                ml_state = ML_LUA_STR_BASE + eq;
                 continue;
             }
         }

@@ -199,7 +199,7 @@ static const Theme BUILTIN_THEMES[] = {
         .hl_func = {9, 105, 218},
         .hl_match = {255, 220, 110}
     },
-    /* 7. Transparent (OnVim transparent terminal background + monochrome slate) */
+    /* 7. Transparent (transparent terminal background + vivid syntax colors) */
     {
         .name = "transparent",
         .bg = {0, 0, 0, 1},
@@ -222,14 +222,14 @@ static const Theme BUILTIN_THEMES[] = {
         .status_fg = {210, 214, 222, 0},
         .status_mode_bg = {230, 234, 240, 0},
         .status_mode_fg = {18, 20, 24, 0},
-        .hl_comment = {116, 122, 132, 0},
-        .hl_kw1 = {242, 245, 250, 0},
-        .hl_kw2 = {178, 188, 206, 0},
-        .hl_string = {196, 202, 212, 0},
-        .hl_number = {212, 218, 228, 0},
-        .hl_preproc = {164, 174, 190, 0},
-        .hl_func = {234, 238, 245, 0},
-        .hl_match = {230, 234, 242, 0}
+        .hl_comment = {118, 126, 144, 0},
+        .hl_kw1 = {198, 160, 246, 0},
+        .hl_kw2 = {249, 226, 175, 0},
+        .hl_string = {166, 227, 161, 0},
+        .hl_number = {250, 179, 135, 0},
+        .hl_preproc = {243, 139, 168, 0},
+        .hl_func = {137, 180, 250, 0},
+        .hl_match = {255, 215, 110, 0}
     }
 };
 
@@ -320,11 +320,14 @@ void config_get_user_path(char *buf, size_t sz) {
     }
 }
 
-static int is_builtin_pack_name(const char *val) {
+int config_is_builtin_pack(const char *val) {
     return strcmp(val, "c") == 0 || strcmp(val, "cpp") == 0 ||
            strcmp(val, "python") == 0 || strcmp(val, "py") == 0 ||
-           strcmp(val, "java") == 0 || strcmp(val, "web") == 0 ||
-           strcmp(val, "git-extras") == 0;
+           strcmp(val, "java") == 0 ||
+           strcmp(val, "lua") == 0 || strcmp(val, "luajit") == 0 ||
+           strcmp(val, "web") == 0 || strcmp(val, "js") == 0 ||
+           strcmp(val, "javascript") == 0 || strcmp(val, "ts") == 0 ||
+           strcmp(val, "typescript") == 0 || strcmp(val, "git-extras") == 0;
 }
 
 static void add_plugin_spec(Config *cfg, const char *val) {
@@ -336,7 +339,7 @@ static void add_plugin_spec(Config *cfg, const char *val) {
     PluginSpec *ps = &cfg->plugins[cfg->num_plugins];
     snprintf(ps->spec, sizeof(ps->spec), "%s", val);
 
-    if (is_builtin_pack_name(val)) {
+    if (config_is_builtin_pack(val)) {
         ps->is_builtin = 1;
         snprintf(ps->name, sizeof(ps->name), "%s", val);
         snprintf(ps->url, sizeof(ps->url), "builtin://%s", val);
@@ -408,7 +411,7 @@ static void copy_preset_if_missing(const char *user_path) {
                     "trailing_whitespace = true\nignore_case = true\nsmart_case = true\n"
                     "hl_search = true\nmouse = true\nsidebar_open = true\n"
                     "nerd_icons = true\nauto_complete = true\nlsp_enabled = true\n"
-                    "confirm_quit = true\nplugin = python\nplugin = c\nplugin = java\n");
+                    "confirm_quit = true\nplugin = python\nplugin = c\nplugin = java\nplugin = lua\n");
         }
         fclose(dst);
     }
